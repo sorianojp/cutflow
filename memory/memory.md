@@ -16,10 +16,17 @@
 - `src/components/Inspector.tsx` — Context-sensitive clip editor (Timing + In-Point/Sync Offset, Text & Global Sync, Visual & Keyframe Presets, Transitions, Color Grading, Audio + Extract Audio + Cut Dead Air)
 - `src/components/AiCommandModal.tsx` & `src/components/AiCursorOverlay.tsx` — `Cmd+K` natural-language command runner with Dropcut-style Live Multi-Agent AI Cursors
 - `src/lib/exporter.ts` — In-browser FFmpeg.wasm H.264/AAC `.mp4` exporter
+- `src/lib/exportMotion.ts` — Samples clip motion (keyframes, fades, transitions) per output frame and compiles it to FFmpeg expressions + `sendcmd` opacity scripts
+- `src/lib/exportAudio.ts` — Picks audible clips (audio + video sound) and builds the FFmpeg audio filters and mix
+- `src/lib/exportText.ts` — Picks which text frames need their own image; `evaluateTextAnimation()` in `textRenderer.ts` is the shared animation math
+- `src/lib/transitions.ts` — `evaluateTransition()`: the one definition of transition motion, used by both preview and exporter
 - `src/lib/persistence.ts` — Multi-project IndexedDB storage (`cutflow_editor_db`) storing project state + raw media Blobs
 
 ## Current State
-- Core MVP + Creator feature suite complete, `20/20` unit tests passing, clean production build. See `logs/2026-12-24-initial-build.md`.
+- Core MVP + Creator feature suite complete, `37/37` unit tests passing, clean production build. See `logs/2026-12-24-initial-build.md`.
+- Keyframes and all four transitions now export the same as the preview. See `logs/2026-12-24-export-parity.md`.
+- Video clips keep their own sound in the export. See `logs/2026-12-24-export-video-sound.md`.
+- Text animations (`fade`, `pop`, `slide-up`) export the same as the preview. See `logs/2026-12-24-export-text-animation.md`.
 - Verified end-to-end with real multi-cam footage (60/40 vertical split-screen, `1.89s` audio sync, 31 Whisper-transcribed Taglish captions).
 
 ## Next Roadmap Ideas

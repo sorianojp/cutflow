@@ -9,7 +9,13 @@ import { renderTextClipToCanvas, TextBoxBounds } from "@/lib/textRenderer";
 import { buildCanvasFilterString, computeFadeFactor } from "@/lib/filters";
 import { evaluateClipTransform } from "@/lib/keyframes";
 import { renderWatermarkToCanvas } from "@/lib/brandKit";
-import { easeInOutCubic } from "@/lib/transitions";
+import {
+  evaluateTransition,
+  findTransitionPredecessor,
+  getTransitionLength,
+  NEUTRAL_LAYER,
+  TransitionLayer,
+} from "@/lib/transitions";
 
 interface VisualHitBox {
   clipId: string;
@@ -247,12 +253,7 @@ export function PreviewPlayer() {
       const drawSingleVisual = (
         clip: (typeof clips)[number],
         localTime: number,
-        opts?: {
-          extraOffsetX?: number;
-          extraScale?: number;
-          alphaMult?: number;
-          clipRectW?: number;
-        }
+        layer: TransitionLayer = NEUTRAL_LAYER
       ) => {
         const el = mediaElementsRef.current.get(clip.id);
         if (!el) return null;
@@ -274,11 +275,11 @@ export function PreviewPlayer() {
         if (srcW === 0 || srcH === 0) return null;
 
         const tf = evaluateClipTransform(clip, localTime);
-        const effScale = tf.scale * (opts?.extraScale ?? 1);
+        const effScale = tf.scale * layer.scale;
         const fitScale = Math.min(canvasW / srcW, canvasH / srcH) * effScale;
         const drawW = srcW * fitScale;
         const drawH = srcH * fitScale;
-        const dx = (canvasW - drawW) / 2 + tf.x * canvasW + (opts?.extraOffsetX ?? 0);
+        const dx = (canvasW - drawW) / 2 + (tf.x + layer.offsetX) * canvasW;
         const dy = (canvasH - drawH) / 2 + tf.y * canvasH;
 
         const skipZeroFadePreview =
@@ -288,13 +289,13 @@ export function PreviewPlayer() {
           : computeFadeFactor(localTime, clip.duration, clip.fadeIn, clip.fadeOut);
 
         ctx.save();
-        if (opts?.clipRectW !== undefined) {
+        if (layer.reveal < 1) {
           ctx.beginPath();
-          ctx.rect(0, 0, opts.clipRectW, canvasH);
+          ctx.rect(0, 0, Math.max(1, layer.reveal * canvasW), canvasH);
           ctx.clip();
         }
         ctx.filter = buildCanvasFilterString(clip.color);
-        ctx.globalAlpha = clamp(tf.opacity * fadeAlpha * (opts?.alphaMult ?? 1), 0, 1);
+        ctx.globalAlpha = clamp(tf.opacity * fadeAlpha * layer.alpha, 0, 1);
         ctx.drawImage(el, dx, dy, drawW, drawH);
         ctx.restore();
 
@@ -322,53 +323,21 @@ export function PreviewPlayer() {
 
         for (const clip of activeClips) {
           const localTime = currentTime - clip.start;
-          const transType = clip.transitionIn ?? "none";
-          const transDur = clip.transitionDuration ?? 0.5;
-          const inTransition =
-            transType !== "none" && transDur > 0.05 && localTime < transDur;
+          const transitionLength = getTransitionLength(clip);
+          let layer = NEUTRAL_LAYER;
 
-          if (inTransition) {
-            const p = easeInOutCubic(localTime / transDur);
-            const prevClip = trackClips.find(
-              (other) =>
-                other.id !== clip.id &&
-                Math.abs(other.start + other.duration - clip.start) < 0.08
+          if (localTime < transitionLength) {
+            const { incoming, outgoing } = evaluateTransition(
+              clip.transitionIn,
+              localTime / transitionLength
             );
-
-            if (prevClip) {
-              if (transType === "slide-left") {
-                drawSingleVisual(prevClip, prevClip.duration, {
-                  extraOffsetX: -p * canvasW,
-                });
-              } else {
-                drawSingleVisual(prevClip, prevClip.duration, {
-                  alphaMult: transType === "crossfade" ? 1 - p * 0.5 : 1,
-                });
-              }
-            }
-
-            let box: VisualHitBox | null = null;
-            if (transType === "crossfade") {
-              box = drawSingleVisual(clip, localTime, { alphaMult: p });
-            } else if (transType === "slide-left") {
-              box = drawSingleVisual(clip, localTime, {
-                extraOffsetX: (1 - p) * canvasW,
-              });
-            } else if (transType === "wipe-right") {
-              box = drawSingleVisual(clip, localTime, {
-                clipRectW: Math.max(1, p * canvasW),
-              });
-            } else if (transType === "zoom-in") {
-              box = drawSingleVisual(clip, localTime, {
-                extraScale: 0.82 + 0.18 * p,
-                alphaMult: p,
-              });
-            }
-            if (box) visualBoxes.push(box);
-          } else {
-            const box = drawSingleVisual(clip, localTime);
-            if (box) visualBoxes.push(box);
+            layer = incoming;
+            const prevClip = findTransitionPredecessor(clip, trackClips);
+            if (prevClip) drawSingleVisual(prevClip, prevClip.duration, outgoing);
           }
+
+          const box = drawSingleVisual(clip, localTime, layer);
+          if (box) visualBoxes.push(box);
         }
       }
       visualHitBoxesRef.current = visualBoxes;

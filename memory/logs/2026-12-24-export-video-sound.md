@@ -1,0 +1,14 @@
+# Export: Video Clip Sound
+- **Date:** 2026-12-24
+- **Who:** Claude Code
+- **Done:**
+  - Video clips now keep their own sound in the MP4 without needing **Extract Audio**. Added `src/lib/exportAudio.ts`.
+  - Each video is checked for a decodable sound stream first, because referencing a missing one fails the whole export.
+  - Clips keep their set volume when several are mixed (FFmpeg's default divided it by the number of clips); a limiter catches peaks.
+  - Audio follows the full 0.25x-4x clip speed range (was capped at 0.5x-2x). Export audio is always stereo.
+- **Tests:** `npm test` (`34/34`), `npm run build` (clean). Measured tone levels and timing in 13 exports made with the real FFmpeg.wasm core; reran the 12 picture checks; exported two imported videos (one silent) through the app in headless Chrome.
+- **Gotchas:**
+  - FFmpeg's mono-to-stereo upmix is 3 dB quieter than browsers, so `pan` with normalized gains is used instead.
+  - Only muting a track silences it. Hidden video tracks are still heard, same as in the preview.
+  - The preview cannot play above 100% volume, but the export applies up to 200%.
+- **Next steps:** Export `pop` / `slide-up` text animations (see `known-issues.md`).
