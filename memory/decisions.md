@@ -1,0 +1,7 @@
+# CutFlow — Architectural & UX Decisions
+
+- **2026-12-24 — Client-side Canvas + FFmpeg.wasm over backend rendering:** Keeps hosting free/static and lets users edit local video files privately without uploading huge files to a server. COOP/COEP headers are enabled in `next.config.ts` for `SharedArrayBuffer`.
+- **2026-12-24 — Shared Canvas PNG Renderer for Text, Stickers, and Brand Watermark:** FFmpeg.wasm lacks system fonts and rich pill/stroke styling. Rendering text clips, vector stickers, and the corner watermark via the exact same Canvas 2D functions into transparent PNGs guarantees 100% WYSIWYG parity between preview and exported `.mp4`.
+- **2026-12-24 — Multi-Project IndexedDB Storage:** Storing raw `File`/`Blob` assets directly in IndexedDB avoids base64 memory bloat while persisting full multi-project timelines across browser reloads. Fresh `blob:` URLs are regenerated on hydration.
+- **2026-12-24 — Dropcut-Inspired Hybrid AI Workflow:** Adopted *AI First-Draft + Real NLE Timeline* via `Cmd+K` natural-language commands, Live Multi-Agent AI Cursors (`AiCursorOverlay`), RVS Timestamped Review Notes (`M`), Auto Dead-Air Cutter (Web Audio peak analysis), 1-Click Keyframe Presets, and Global Caption Sync.
+- **2026-12-24 — Portable In-Repo Memory (`memory/`):** Moved project memory into the repo itself (`memory/` + `CLAUDE.md` / `AGENTS.md`) so cloning on another machine preserves full project context.
