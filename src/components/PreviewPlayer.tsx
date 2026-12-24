@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEditorStore } from "@/store/useEditorStore";
 import { getCanvasDimensions } from "@/types/editor";
@@ -9,6 +10,7 @@ import { renderTextClipToCanvas, TextBoxBounds } from "@/lib/textRenderer";
 import { buildCanvasFilterString, computeFadeFactor } from "@/lib/filters";
 import { evaluateClipTransform } from "@/lib/keyframes";
 import { renderWatermarkToCanvas } from "@/lib/brandKit";
+import { registerPreviewCapture } from "@/lib/previewCapture";
 import {
   evaluateTransition,
   findTransitionPredecessor,
@@ -34,6 +36,21 @@ interface VisualHitBox {
 type CornerId = "tl" | "tr" | "bl" | "br";
 
 const HANDLE_RADIUS = 10;
+
+/** Resolves on the event, or after 3s so a broken file cannot block forever. */
+function waitForEvent(el: HTMLElement, name: string): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 3000);
+    el.addEventListener(
+      name,
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+}
 
 function getCorners(box: VisualHitBox): Array<{ id: CornerId; cx: number; cy: number }> {
   return [
@@ -428,6 +445,51 @@ export function PreviewPlayer() {
       }
     };
   }, [currentTime, isPlaying, clips, tracks, brandKit, selectedClipId, canvasW, canvasH, mediaReadyTick]);
+
+  // Lets connected AI apps see a frame. The user's playhead and selection come back after.
+  useEffect(
+    () =>
+      registerPreviewCapture(async (time) => {
+        const { currentTime: prevTime, selectedClipId: prevSelected } =
+          useEditorStore.getState();
+        // Nothing is on screen at the exact end, so stop one frame earlier
+        const lastFrame = Math.max(0, useEditorStore.getState().getTotalDuration() - 1 / 30);
+        const shownTime = Math.min(time, lastFrame);
+        try {
+          // No selection, so its outline and handles stay out of the picture
+          flushSync(() =>
+            useEditorStore.setState({
+              isPlaying: false,
+              selectedClipId: null,
+              currentTime: Number(shownTime.toFixed(3)),
+            })
+          );
+
+          const loading = [...mediaElementsRef.current.values()].flatMap((el) => {
+            if (el instanceof HTMLVideoElement && (el.seeking || el.readyState < 2)) {
+              return [waitForEvent(el, el.seeking ? "seeked" : "loadeddata")];
+            }
+            if (el instanceof HTMLImageElement && !el.complete) return [waitForEvent(el, "load")];
+            return [];
+          });
+          await Promise.all(loading);
+          // Media that just loaded triggers a redraw; let it happen before copying
+          if (loading.length > 0) flushSync(() => setMediaReadyTick((t) => t + 1));
+
+          const canvas = canvasRef.current;
+          if (!canvas) throw new Error("The preview is not ready");
+          const [header, data] = canvas.toDataURL("image/jpeg", 0.8).split(",");
+          return {
+            data,
+            mimeType: header.slice(5, header.indexOf(";")),
+            time: Number(shownTime.toFixed(3)),
+          };
+        } finally {
+          useEditorStore.setState({ currentTime: prevTime, selectedClipId: prevSelected });
+        }
+      }),
+    []
+  );
 
   const getCanvasPoint = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;

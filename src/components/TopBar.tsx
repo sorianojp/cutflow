@@ -15,6 +15,7 @@ import {
   Undo2,
   Wand2,
 } from "lucide-react";
+import { McpConnectButton } from "@/components/McpConnectButton";
 import { useEditorStore } from "@/store/useEditorStore";
 import { AspectRatio } from "@/types/editor";
 
@@ -144,6 +145,8 @@ export function TopBar({
           <Wand2 className="w-3.5 h-3.5 text-[#00d4ff] shrink-0" />
           AI Edit
         </button>
+
+        <McpConnectButton />
 
         <button
           onClick={onOpenProjects}

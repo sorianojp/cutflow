@@ -36,8 +36,21 @@ function getZoneTargetPoint(zone: string, jitterIndex: number): { x: number; y: 
   };
 }
 
+/**
+ * Pause between cursor animation steps. Skipped when nobody can see the page:
+ * browsers slow timers in hidden tabs down to as little as one per minute.
+ */
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  if (typeof document === "undefined" || document.hidden) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    document.addEventListener("visibilitychange", finish);
+  });
 }
 
 export async function executeAiCommandWithCursors(

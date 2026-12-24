@@ -22,6 +22,37 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+## Let an AI App Edit Your Project (`cutflow-mcp`)
+
+Claude Code, Claude Desktop, Cursor and other MCP apps can read the open project, edit the timeline live and look at frames. It uses the AI plan you already have, with no API key.
+
+1. Add the server to your AI app. Use the full path to this folder.
+
+   **Claude Code:**
+
+   ```bash
+   claude mcp add cutflow -- node /path/to/cutflow/mcp/server.mjs
+   ```
+
+   **Claude Desktop, Cursor** (in the app's MCP settings file):
+
+   ```json
+   {
+     "mcpServers": {
+       "cutflow": { "command": "node", "args": ["/path/to/cutflow/mcp/server.mjs"] }
+     }
+   }
+   ```
+
+   On Windows, write the path with forward slashes: `C:/Users/you/cutflow/mcp/server.mjs`.
+
+2. Open CutFlow and click **Connect AI** in the top bar. It turns green when an AI app is connected.
+3. Ask for an edit, for example: *"Add a wipe between my two clips and a bold hook at the start, then check how it looks."*
+
+Each AI request is one undo step (`Ctrl/Cmd+Z`). The AI cannot change locked tracks, import or delete media, or export.
+
+The server only listens on your own computer and only accepts pages opened from `localhost`. If you host CutFlow somewhere else, list that address in the server's `CUTFLOW_ORIGINS` environment variable, for example `https://cutflow.example.com`. Project text, file names, notes and requested frames are sent to the AI app you connect.
+
 ## Tests & Build
 
 ```bash
