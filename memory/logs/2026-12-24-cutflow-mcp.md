@@ -1,0 +1,14 @@
+# cutflow-mcp: AI Apps Can Edit the Open Project
+- **Date:** 2026-12-24
+- **Who:** Claude Code
+- **Done:**
+  - Added the MCP server in `mcp/` with four tools: `get_project`, `edit_timeline` (20 edit actions), `undo_last_edit`, `view_frame`.
+  - Added the **Connect AI** button and the browser bridge. Edits play with the existing AI cursors, and run instantly when the tab is hidden.
+  - Setup steps for Claude Code, Claude Desktop and Cursor are in the README.
+- **Tests:** `npm test` (`50/50`, including a real MCP client with the real server process), `npm run build` (clean, run in a copy). End to end in headless Chrome: a 7-step edit, frames checked by pixel value, hidden tab, undo, disconnect.
+- **Gotchas:**
+  - `next build` writes to the same `.next` folder as `npm run dev`; stop the dev server first or build in a copy.
+  - The server's stdout is the MCP protocol. Log to stderr only.
+  - Edit actions are defined in `mcp/schema.mjs` and handled in `src/lib/mcpBridge.ts`; a test fails if they differ.
+  - Tests set `CUTFLOW_TEST_PORTS` so they never reach a real open tab.
+- **Next steps:** Try it from Claude Code on a real project; consider a tool to import media from disk.

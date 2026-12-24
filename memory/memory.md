@@ -20,17 +20,20 @@
 - `src/lib/exportAudio.ts` — Picks audible clips (audio + video sound) and builds the FFmpeg audio filters and mix
 - `src/lib/exportText.ts` — Picks which text frames need their own image; `evaluateTextAnimation()` in `textRenderer.ts` is the shared animation math
 - `src/lib/transitions.ts` — `evaluateTransition()`: the one definition of transition motion, used by both preview and exporter
+- `mcp/server.mjs` + `mcp/schema.mjs` — `cutflow-mcp`: stdio MCP server that forwards tool calls to the open CutFlow tab over a local WebSocket (ports 4820-4824)
+- `src/lib/mcpConnection.ts` + `src/lib/mcpBridge.ts` — Browser side: connects when **Connect AI** is on and runs the edits on the store
+- `src/lib/previewCapture.ts` — Lets the bridge ask `PreviewPlayer` for a picture of a frame
 - `src/lib/persistence.ts` — Multi-project IndexedDB storage (`cutflow_editor_db`) storing project state + raw media Blobs
 
 ## Current State
-- Core MVP + Creator feature suite complete, `37/37` unit tests passing, clean production build. See `logs/2026-12-24-initial-build.md`.
+- Core MVP + Creator feature suite complete, `50/50` unit tests passing, clean production build. See `logs/2026-12-24-initial-build.md`.
 - Keyframes and all four transitions now export the same as the preview. See `logs/2026-12-24-export-parity.md`.
 - Video clips keep their own sound in the export. See `logs/2026-12-24-export-video-sound.md`.
 - Text animations (`fade`, `pop`, `slide-up`) export the same as the preview. See `logs/2026-12-24-export-text-animation.md`.
+- `cutflow-mcp` lets AI apps edit the open project live. See `logs/2026-12-24-cutflow-mcp.md` and the README.
 - Verified end-to-end with real multi-cam footage (60/40 vertical split-screen, `1.89s` audio sync, 31 Whisper-transcribed Taglish captions).
 
 ## Next Roadmap Ideas
 1. **BYO AI Integration:** Connect `Cmd+K` to user-supplied Gemini / Claude / OpenAI / Ollama keys + Zero-Key Copy/Paste JSON bridge.
-2. **Local MCP Server (`cutflow-mcp`):** Allow Claude Desktop, Claude Code, Antigravity, and Cursor to read timeline/review notes and drive CutFlow's AI cursors live using existing paid AI plans.
-3. **Dedicated Audio Mixer Panel:** Track-level volume faders, Solo/Mute, and master output meter.
-4. **Desktop App Packaging (Electron/Tauri):** Optional native FFmpeg export for faster 1080p/4K rendering.
+2. **Dedicated Audio Mixer Panel:** Track-level volume faders, Solo/Mute, and master output meter.
+3. **Desktop App Packaging (Electron/Tauri):** Optional native FFmpeg export for faster 1080p/4K rendering.
