@@ -10,7 +10,8 @@ import {
   Track,
 } from "@/types/editor";
 import { renderTextClipToCanvas } from "@/lib/textRenderer";
-import { buildFFmpegColorFilter } from "@/lib/filters";
+import { planVisualLayer } from "@/lib/exportMotion";
+import { findTransitionPredecessor, getTransitionLength } from "@/lib/transitions";
 import { renderWatermarkToCanvas } from "@/lib/brandKit";
 
 let ffmpegInstance: FFmpeg | null = null;
@@ -157,11 +158,18 @@ export async function exportTimelineToMp4({
     .reverse();
 
   const orderedVisualClips: TimelineClip[] = [];
+  // Clip id -> following clip whose transition holds this clip's last frame
+  const transitionNext = new Map<string, TimelineClip>();
   for (const track of videoTracksBottomUp) {
     const trackClips = clips
       .filter((c) => c.trackId === track.id && (c.type === "video" || c.type === "image"))
       .sort((a, b) => a.start - b.start);
     orderedVisualClips.push(...trackClips);
+    for (const clip of trackClips) {
+      if (getTransitionLength(clip) === 0) continue;
+      const previous = findTransitionPredecessor(clip, trackClips);
+      if (previous && !transitionNext.has(previous.id)) transitionNext.set(previous.id, clip);
+    }
   }
 
   // Active audio clips (from non-muted audio tracks)
@@ -181,13 +189,39 @@ export async function exportTimelineToMp4({
   let inputIdx = 0;
   let lastVideoLabel = "base";
 
-  for (let i = 0; i < orderedVisualClips.length; i++) {
-    const clip = orderedVisualClips[i];
-    const fileName = assetFileMap.get(clip.assetId);
-    if (!fileName) continue;
+  const visualLayers = orderedVisualClips
+    .filter((clip) => assetFileMap.has(clip.assetId))
+    .map((clip, index) => ({
+      clip,
+      fileName: assetFileMap.get(clip.assetId)!,
+      plan: planVisualLayer({
+        clip,
+        next: transitionNext.get(clip.id),
+        index,
+        width,
+        height,
+        fps,
+      }),
+    }));
+
+  // 4:2:0 overlays snap to even pixels, which makes slow motion judder. Pay for
+  // 4:4:4 compositing only when something actually moves.
+  const overlayFormat = visualLayers.some((l) => l.plan.moves) ? "yuv444" : "yuv420";
+
+  for (let i = 0; i < visualLayers.length; i++) {
+    const { clip, fileName, plan } = visualLayers[i];
 
     if (clip.type === "image") {
-      inputArgs.push("-loop", "1", "-t", clip.duration.toFixed(3), "-i", fileName);
+      inputArgs.push(
+        "-loop",
+        "1",
+        "-framerate",
+        String(fps),
+        "-t",
+        plan.visibleDuration.toFixed(3),
+        "-i",
+        fileName
+      );
     } else {
       const sourceDur = Math.max(0.1, clip.duration * clip.speed);
       inputArgs.push(
@@ -200,49 +234,17 @@ export async function exportTimelineToMp4({
       );
     }
 
-    const baseTf =
-      clip.keyframes.length > 0
-        ? clip.keyframes[0]
-        : { x: clip.positionX ?? 0, y: clip.positionY ?? 0, scale: clip.scale, opacity: clip.opacity };
-    const scaledW = Math.max(2, Math.round((width * baseTf.scale) / 2) * 2);
-    const scaledH = Math.max(2, Math.round((height * baseTf.scale) / 2) * 2);
-    const offsetX = Math.round(baseTf.x * width);
-    const offsetY = Math.round(baseTf.y * height);
-    const vPrep = `vp_${i}`;
-    const vOut = `vo_${i}`;
+    if (plan.commandFile) {
+      await ffmpeg.writeFile(plan.commandFile.name, plan.commandFile.content);
+      writtenFiles.push(plan.commandFile.name);
+    }
 
-    const ptsExpr =
-      clip.type === "image"
-        ? `PTS-STARTPTS+${clip.start.toFixed(3)}/TB`
-        : `(PTS-STARTPTS)/${clip.speed.toFixed(3)}+${clip.start.toFixed(3)}/TB`;
-
-    const colorFilter = buildFFmpegColorFilter(clip.color);
-    const colorChain = colorFilter ? `,${colorFilter}` : "";
-    const effectiveFadeIn = Math.max(
-      clip.fadeIn,
-      (clip.transitionIn ?? "none") !== "none" ? clip.transitionDuration ?? 0.5 : 0
-    );
-    const fadeInFilter =
-      effectiveFadeIn > 0.01 ? `,fade=t=in:st=0:d=${effectiveFadeIn.toFixed(2)}:alpha=1` : "";
-    const fadeOutFilter =
-      clip.fadeOut > 0.01
-        ? `,fade=t=out:st=${Math.max(0, clip.duration - clip.fadeOut).toFixed(
-            2
-          )}:d=${clip.fadeOut.toFixed(2)}:alpha=1`
-        : "";
-
+    filterParts.push(`[${inputIdx}:v]${plan.prepareFilter}[vp_${i}]`);
     filterParts.push(
-      `[${inputIdx}:v]scale=${scaledW}:${scaledH}:force_original_aspect_ratio=decrease${colorChain},format=rgba,colorchannelmixer=aa=${baseTf.opacity.toFixed(
-        2
-      )}${fadeInFilter}${fadeOutFilter},setpts=${ptsExpr}[${vPrep}]`
-    );
-    filterParts.push(
-      `[${lastVideoLabel}][${vPrep}]overlay=(W-w)/2+${offsetX}:(H-h)/2+${offsetY}:enable='between(t,${clip.start.toFixed(
-        3
-      )},${(clip.start + clip.duration).toFixed(3)})':eof_action=pass[${vOut}]`
+      `[${lastVideoLabel}][vp_${i}]overlay=${plan.overlayOptions}:format=${overlayFormat}[vo_${i}]`
     );
 
-    lastVideoLabel = vOut;
+    lastVideoLabel = `vo_${i}`;
     inputIdx++;
   }
 
@@ -273,7 +275,7 @@ export async function exportTimelineToMp4({
     filterParts.push(
       `[${lastVideoLabel}][${tPrep}]overlay=0:0:enable='between(t,${clip.start.toFixed(
         3
-      )},${(clip.start + clip.duration).toFixed(3)})':eof_action=pass[${tOut}]`
+      )},${(clip.start + clip.duration).toFixed(3)})':eof_action=pass:format=${overlayFormat}[${tOut}]`
     );
 
     lastVideoLabel = tOut;
@@ -306,7 +308,7 @@ export async function exportTimelineToMp4({
         writtenFiles.push(wmName);
         inputArgs.push("-loop", "1", "-t", totalDuration.toFixed(3), "-i", wmName);
         filterParts.push(
-          `[${lastVideoLabel}][${inputIdx}:v]overlay=0:0:shortest=1[v_brand]`
+          `[${lastVideoLabel}][${inputIdx}:v]overlay=0:0:shortest=1:format=${overlayFormat}[v_brand]`
         );
         lastVideoLabel = "v_brand";
         inputIdx++;

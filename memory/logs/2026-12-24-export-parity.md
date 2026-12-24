@@ -1,0 +1,13 @@
+# Export Parity: Keyframes & Transitions
+- **Date:** 2026-12-24
+- **Who:** Claude Code
+- **Done:**
+  - Keyframed position, scale and opacity now animate in the exported MP4 (previously frozen at the first keyframe).
+  - Crossfade, Slide Left, Wipe Right and Zoom In export as themselves, with the previous clip's last frame held underneath (previously a fade-in from black).
+  - Added `src/lib/exportMotion.ts`; moved transition math into `evaluateTransition()` in `src/lib/transitions.ts` and switched `PreviewPlayer.tsx` to it.
+- **Tests:** `npm test` (`30/30`), `npm run build` (clean). Ran the real exporter on the real `@ffmpeg/core@0.12.6` in Node for 12 scenarios and compared every frame with the preview formulas: 12/12 match (old exporter: 1/12). Also exported the sample project with each transition in headless Chrome.
+- **Gotchas:**
+  - The app's core is FFmpeg 5.1, so check filters against that version, not a newer native build.
+  - `colorchannelmixer` takes no time expressions, so opacity is driven by a `sendcmd` file per clip.
+  - `setCurrentTime` rounds to 1 ms, so arrow-key stepping drifts slightly from the exact frame grid when comparing preview with export.
+- **Next steps:** Include video clips' own sound in the export; export `pop` / `slide-up` text animations (see `known-issues.md`).
