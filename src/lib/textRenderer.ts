@@ -142,6 +142,45 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+export interface TextAnimationState {
+  alpha: number;
+  scale: number;
+  /** Vertical shift in px at 720p height */
+  offsetY: number;
+}
+
+/** Animation state of a text clip at a clip-local time (preview and export). */
+export function evaluateTextAnimation(
+  clip: TimelineClip,
+  localTime: number
+): TextAnimationState {
+  const state: TextAnimationState = { alpha: 1, scale: 1, offsetY: 0 };
+  const animation = clip.textStyle?.animation ?? "none";
+  const animDuration = Math.min(0.28, clip.duration / 3);
+  const fadeOutStart = Math.max(0, clip.duration - animDuration);
+
+  if (localTime < animDuration) {
+    const t = clamp(localTime / animDuration, 0, 1);
+    if (animation === "fade") {
+      state.alpha = t;
+    } else if (animation === "pop") {
+      state.scale =
+        0.72 +
+        0.28 * (1 + 0.35 * Math.sin(t * Math.PI) * (1 - t)) * t +
+        0.28 * (1 - (1 - t) * (1 - t)) -
+        0.28 * t;
+      state.alpha = clamp(t * 2, 0, 1);
+    } else if (animation === "slide-up") {
+      const eased = 1 - Math.pow(1 - t, 3);
+      state.offsetY = (1 - eased) * 28;
+      state.alpha = eased;
+    }
+  } else if (animation === "fade" && localTime > fadeOutStart) {
+    state.alpha = clamp((clip.duration - localTime) / animDuration, 0, 1);
+  }
+  return state;
+}
+
 export function renderTextClipToCanvas(
   ctx: CanvasRenderingContext2D,
   clip: TimelineClip,
@@ -158,38 +197,11 @@ export function renderTextClipToCanvas(
   const fontSize = Math.max(12, Math.round(style.fontSize * resScale * clip.scale));
   const lineHeight = Math.round(fontSize * 1.24);
 
-  // Compute animation transform (skip frame-0 hide when paused & selected right at clip start)
-  const animDuration = Math.min(0.28, clip.duration / 3);
-  const fadeOutStart = Math.max(0, clip.duration - animDuration);
+  // Skip the frame-0 hide when paused & selected right at clip start
   const showStaticPreview = isSelected && localTime < 0.02;
-  let animAlpha = 1;
-  let animScale = 1;
-  let animOffsetY = 0;
-
-  if (!showStaticPreview && style.animation === "fade") {
-    if (localTime < animDuration) {
-      animAlpha = clamp(localTime / animDuration, 0, 1);
-    } else if (localTime > fadeOutStart) {
-      animAlpha = clamp((clip.duration - localTime) / animDuration, 0, 1);
-    }
-  } else if (!showStaticPreview && style.animation === "pop") {
-    if (localTime < animDuration) {
-      const t = clamp(localTime / animDuration, 0, 1);
-      animScale =
-        0.72 +
-        0.28 * (1 + 0.35 * Math.sin(t * Math.PI) * (1 - t)) * t +
-        0.28 * (1 - (1 - t) * (1 - t)) -
-        0.28 * t;
-      animAlpha = clamp(t * 2, 0, 1);
-    }
-  } else if (!showStaticPreview && style.animation === "slide-up") {
-    if (localTime < animDuration) {
-      const t = clamp(localTime / animDuration, 0, 1);
-      const eased = 1 - Math.pow(1 - t, 3);
-      animOffsetY = (1 - eased) * 28 * resScale;
-      animAlpha = eased;
-    }
-  }
+  const anim = showStaticPreview
+    ? { alpha: 1, scale: 1, offsetY: 0 }
+    : evaluateTextAnimation(clip, localTime);
 
   ctx.save();
   ctx.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
@@ -206,11 +218,11 @@ export function renderTextClipToCanvas(
   const padY = Math.round(10 * resScale);
 
   const anchorX = style.x * canvasW;
-  const anchorY = style.y * canvasH + animOffsetY;
+  const anchorY = style.y * canvasH + anim.offsetY * resScale;
 
   ctx.translate(anchorX, anchorY);
-  ctx.scale(animScale, animScale);
-  ctx.globalAlpha = clamp(clip.opacity * animAlpha, 0, 1);
+  ctx.scale(anim.scale, anim.scale);
+  ctx.globalAlpha = clamp(clip.opacity * anim.alpha, 0, 1);
 
   const boxW = blockW + padX * 2;
   const boxH = blockH + padY * 2;

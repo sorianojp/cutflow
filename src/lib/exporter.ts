@@ -12,6 +12,7 @@ import {
 import { renderTextClipToCanvas } from "@/lib/textRenderer";
 import { buildAudioMixFilter, buildClipAudioFilter, getAudibleClips } from "@/lib/exportAudio";
 import { planVisualLayer } from "@/lib/exportMotion";
+import { buildTextFilter, planTextFrames, TextFramePlan } from "@/lib/exportText";
 import { findTransitionPredecessor, getTransitionLength } from "@/lib/transitions";
 import { renderWatermarkToCanvas } from "@/lib/brandKit";
 
@@ -126,7 +127,7 @@ export async function exportTimelineToMp4({
     writtenFiles.push(virtualName);
   }
 
-  // Render active text clips into transparent PNG overlays for 100% WYSIWYG export
+  // Draw text clips into transparent PNGs with the preview renderer (100% WYSIWYG)
   const textTracksBottomUp = tracks
     .filter((t) => t.type === "text" && !t.hidden)
     .slice()
@@ -140,27 +141,29 @@ export async function exportTimelineToMp4({
     orderedTextClips.push(...trackClips);
   }
 
-  const textFileMap = new Map<string, string>();
-  for (let i = 0; i < orderedTextClips.length; i++) {
+  const textLayers: Array<{ clip: TimelineClip; pattern: string; plan: TextFramePlan }> = [];
+  const textCanvas = orderedTextClips.length > 0 ? document.createElement("canvas") : null;
+  if (textCanvas) {
+    onLog?.("Drawing text...");
+    textCanvas.width = width;
+    textCanvas.height = height;
+  }
+  const textCtx = textCanvas?.getContext("2d");
+  for (let i = 0; textCanvas && textCtx && i < orderedTextClips.length; i++) {
     const clip = orderedTextClips[i];
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      // Render steady-state frame (middle of clip) for crisp PNG overlay
-      renderTextClipToCanvas(ctx, clip, width, height, clip.duration / 2, false);
+    const plan = planTextFrames(clip, fps);
+    for (let frame = 0; frame < plan.times.length; frame++) {
+      textCtx.clearRect(0, 0, width, height);
+      renderTextClipToCanvas(textCtx, clip, width, height, plan.times[frame], false);
       const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png")
+        textCanvas.toBlob(resolve, "image/png")
       );
-      if (blob) {
-        const virtualName = `text_${i}.png`;
-        const data = await fetchFile(blob);
-        await ffmpeg.writeFile(virtualName, data);
-        textFileMap.set(clip.id, virtualName);
-        writtenFiles.push(virtualName);
-      }
+      if (!blob) throw new Error(`Could not draw text clip "${clip.name}"`);
+      const virtualName = `text_${i}_${frame}.png`;
+      await ffmpeg.writeFile(virtualName, await fetchFile(blob));
+      writtenFiles.push(virtualName);
     }
+    textLayers.push({ clip, pattern: `text_${i}_%d.png`, plan });
   }
 
   // Order video clips bottom-to-top by track order so upper tracks overlay lower ones
@@ -270,36 +273,19 @@ export async function exportTimelineToMp4({
   }
 
   // Composite text/caption PNG overlays on top of video
-  for (let i = 0; i < orderedTextClips.length; i++) {
-    const clip = orderedTextClips[i];
-    const fileName = textFileMap.get(clip.id);
-    if (!fileName) continue;
-
-    inputArgs.push("-loop", "1", "-t", clip.duration.toFixed(3), "-i", fileName);
-    const tPrep = `tp_${i}`;
-    const tOut = `to_${i}`;
-    const anim = clip.textStyle?.animation ?? "none";
-    const fadeDur = Math.min(0.28, clip.duration / 3);
-    const fadeFilter =
-      anim !== "none"
-        ? `,fade=t=in:st=0:d=${fadeDur.toFixed(2)}:alpha=1,fade=t=out:st=${Math.max(
-            0,
-            clip.duration - fadeDur
-          ).toFixed(2)}:d=${fadeDur.toFixed(2)}:alpha=1`
-        : "";
-
+  for (let i = 0; i < textLayers.length; i++) {
+    const { clip, pattern, plan } = textLayers[i];
+    inputArgs.push("-framerate", String(fps), "-start_number", "0", "-i", pattern);
+    filterParts.push(`[${inputIdx}:v]${buildTextFilter(plan, fps)}[tp_${i}]`);
     filterParts.push(
-      `[${inputIdx}:v]format=rgba${fadeFilter},setpts=PTS-STARTPTS+${clip.start.toFixed(
-        3
-      )}/TB[${tPrep}]`
-    );
-    filterParts.push(
-      `[${lastVideoLabel}][${tPrep}]overlay=0:0:enable='between(t,${clip.start.toFixed(
-        3
-      )},${(clip.start + clip.duration).toFixed(3)})':eof_action=pass:format=${overlayFormat}[${tOut}]`
+      `[${lastVideoLabel}][tp_${i}]overlay=0:0:enable='gte(t,${clip.start.toFixed(
+        6
+      )})*lt(t,${(clip.start + clip.duration).toFixed(
+        6
+      )})':eof_action=repeat:format=${overlayFormat}[to_${i}]`
     );
 
-    lastVideoLabel = tOut;
+    lastVideoLabel = `to_${i}`;
     inputIdx++;
   }
 
