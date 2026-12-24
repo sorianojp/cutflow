@@ -10,6 +10,7 @@ import {
   Track,
 } from "@/types/editor";
 import { renderTextClipToCanvas } from "@/lib/textRenderer";
+import { buildAudioMixFilter, buildClipAudioFilter, getAudibleClips } from "@/lib/exportAudio";
 import { planVisualLayer } from "@/lib/exportMotion";
 import { findTransitionPredecessor, getTransitionLength } from "@/lib/transitions";
 import { renderWatermarkToCanvas } from "@/lib/brandKit";
@@ -46,6 +47,14 @@ async function getFFmpeg(
   }
 
   return ffmpegInstance;
+}
+
+/** True when the file has a sound stream FFmpeg can decode. */
+async function hasDecodableAudio(ffmpeg: FFmpeg, fileName: string): Promise<boolean> {
+  const exitCode = await ffmpeg.exec([
+    "-t", "0.1", "-i", fileName, "-map", "0:a:0", "-f", "null", "-",
+  ]);
+  return exitCode === 0;
 }
 
 function getFileExtension(name: string, type: MediaAsset["type"]): string {
@@ -89,12 +98,15 @@ export async function exportTimelineToMp4({
     throw new Error("Timeline duration must be greater than 0.");
   }
 
-  const ffmpeg = await getFFmpeg(onProgress, onLog);
+  // Audio checks also run FFmpeg; only the real encode should move the progress bar
+  let encoding = false;
+  const ffmpeg = await getFFmpeg((ratio) => {
+    if (encoding) onProgress?.(ratio);
+  }, onLog);
   const { width, height } = getCanvasDimensions(aspectRatio, settings.resolution);
   const fps = settings.fps;
 
   const assetById = new Map(assets.map((a) => [a.id, a]));
-  const trackById = new Map(tracks.map((t) => [t.id, t]));
 
   // Write referenced media assets into FFmpeg virtual FS
   const writtenFiles: string[] = [];
@@ -172,11 +184,20 @@ export async function exportTimelineToMp4({
     }
   }
 
-  // Active audio clips (from non-muted audio tracks)
-  const activeAudioClips = clips.filter((c) => {
-    const track = trackById.get(c.trackId);
-    return track && !track.muted && c.type === "audio" && c.volume > 0;
-  });
+  // Referencing a missing audio stream fails the whole export, so check videos first
+  const audibleClips: TimelineClip[] = [];
+  const videoHasAudio = new Map<string, boolean>();
+  for (const clip of getAudibleClips(clips, tracks)) {
+    const fileName = assetFileMap.get(clip.assetId);
+    if (!fileName) continue;
+    if (clip.type === "video") {
+      if (!videoHasAudio.has(clip.assetId)) {
+        videoHasAudio.set(clip.assetId, await hasDecodableAudio(ffmpeg, fileName));
+      }
+      if (!videoHasAudio.get(clip.assetId)) continue;
+    }
+    audibleClips.push(clip);
+  }
 
   const inputArgs: string[] = [];
   const filterParts: string[] = [];
@@ -318,53 +339,25 @@ export async function exportTimelineToMp4({
 
   // Audio mixing
   const audioLabels: string[] = [];
-  for (let i = 0; i < activeAudioClips.length; i++) {
-    const clip = activeAudioClips[i];
-    const fileName = assetFileMap.get(clip.assetId);
-    if (!fileName) continue;
-
+  for (let i = 0; i < audibleClips.length; i++) {
+    const clip = audibleClips[i];
     const sourceDur = Math.max(0.1, clip.duration * clip.speed);
     inputArgs.push(
       "-ss",
       clip.sourceStart.toFixed(3),
       "-t",
       sourceDur.toFixed(3),
+      "-vn",
       "-i",
-      fileName
+      assetFileMap.get(clip.assetId)!
     );
-
-    const delayMs = Math.max(0, Math.round(clip.start * 1000));
-    const aLabel = `ap_${i}`;
-    const tempo = Math.min(2, Math.max(0.5, clip.speed));
-    const tempoFilter = Math.abs(tempo - 1) > 0.01 ? `,atempo=${tempo.toFixed(2)}` : "";
-    const afadeIn =
-      clip.fadeIn > 0.01 ? `,afade=t=in:st=0:d=${clip.fadeIn.toFixed(2)}` : "";
-    const afadeOut =
-      clip.fadeOut > 0.01
-        ? `,afade=t=out:st=${Math.max(0, clip.duration - clip.fadeOut).toFixed(
-            2
-          )}:d=${clip.fadeOut.toFixed(2)}`
-        : "";
-
-    filterParts.push(
-      `[${inputIdx}:a]volume=${clip.volume.toFixed(2)}${tempoFilter}${afadeIn}${afadeOut},adelay=${delayMs}|${delayMs}[${aLabel}]`
-    );
-    audioLabels.push(`[${aLabel}]`);
+    filterParts.push(`[${inputIdx}:a:0]${buildClipAudioFilter(clip)}[ap_${i}]`);
+    audioLabels.push(`ap_${i}`);
     inputIdx++;
   }
 
-  let hasAudioOutput = false;
-  if (audioLabels.length === 1) {
-    filterParts.push(`${audioLabels[0]}apad=whole_dur=${totalDuration.toFixed(3)}[aout]`);
-    hasAudioOutput = true;
-  } else if (audioLabels.length > 1) {
-    filterParts.push(
-      `${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0,apad=whole_dur=${totalDuration.toFixed(
-        3
-      )}[aout]`
-    );
-    hasAudioOutput = true;
-  }
+  const hasAudioOutput = audioLabels.length > 0;
+  if (hasAudioOutput) filterParts.push(buildAudioMixFilter(audioLabels, totalDuration));
 
   const outputName = "output.mp4";
   const ffmpegArgs = [
@@ -392,7 +385,10 @@ export async function exportTimelineToMp4({
   ];
 
   onLog?.("Encoding MP4 in browser...");
-  const exitCode = await ffmpeg.exec(ffmpegArgs);
+  encoding = true;
+  const exitCode = await ffmpeg.exec(ffmpegArgs).finally(() => {
+    encoding = false;
+  });
   if (exitCode !== 0) {
     throw new Error(`FFmpeg exited with code ${exitCode}`);
   }
